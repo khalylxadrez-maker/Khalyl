@@ -27,10 +27,20 @@ def _pysus():
     return pysus
 
 
-def _caminhos_locais(bag) -> list[str]:
-    local = bag.download()
-    p = local.paths
-    return list(p() if callable(p) else p)
+def _caminhos_locais(bag, tentativas: int = 3) -> list[str]:
+    """Baixa os arquivos do PySUS, tentando de novo em caso de falha de rede."""
+    import time
+
+    for i in range(tentativas):
+        try:
+            local = bag.download()
+            p = local.paths
+            return list(p() if callable(p) else p)
+        except Exception:
+            if i == tentativas - 1:
+                raise
+            time.sleep(5 * (i + 1))
+    return []
 
 
 def _ler(caminho: str, colunas: list[str]) -> pd.DataFrame:
@@ -97,7 +107,7 @@ def baixar_sim(
                 if not manter_cache:
                     _apagar(caminhos)
             except Exception as e:  # segue para o próximo arquivo
-                log.error("SIM %s %s: falhou (%s)", uf, ano, e)
+                log.error("SIM %s %s: falhou (%s). Rode o comando de novo para tentar só os que faltam.", uf, ano, str(e)[:300])
     return salvos
 
 
@@ -142,7 +152,7 @@ def baixar_sih(
                     if not manter_cache:
                         _apagar(caminhos)
                 except Exception as e:
-                    log.error("SIH %s %s/%02d: falhou (%s)", uf, ano, mes, e)
+                    log.error("SIH %s %s/%02d: falhou (%s). Rode de novo para tentar só os que faltam.", uf, ano, mes, str(e)[:300])
     return salvos
 
 
