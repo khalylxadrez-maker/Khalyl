@@ -1,0 +1,14 @@
+# Dados grandes, gerados localmente
+dados/brutos/
+dados/processados/
+saidas/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Streamlit
+.streamlit/secrets.toml
