@@ -65,6 +65,49 @@ def carregar_pop():
     return I.carregar_populacao()
 
 
+MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+
+
+def ano_incompleto(mensal: pd.DataFrame, medida: str, ult: int):
+    """Detecta se o último ano ainda está em processamento.
+
+    Compara cada mês com o mesmo mês do ano anterior. O crescimento típico vem do 1º semestre; os meses
+    finais que ficam mais de 5% abaixo dele estão incompletos. Devolve (ano, nº de meses completos)
+    ou (None, 12).
+    """
+    tot = mensal.groupby(["ano", "mes"])[medida].sum()
+    if (ult - 1) not in tot.index.get_level_values(0):
+        return None, 12
+    r = [tot.get((ult, m), 0) / max(tot.get((ult - 1, m), 0), 1) for m in range(1, 13)]
+    base = float(np.median(r[:6]))
+    k = 0
+    while k < 12 and r[k] >= 0.95 * base:
+        k += 1
+    return (ult, k) if 6 <= k < 12 else (None, 12)
+
+
+def fatores_por_ano(ev_m: pd.DataFrame, medida: str, ano_prov: int, k: int, modo: str) -> dict:
+    """Fator que multiplica as contagens anuais de cada ano.
+
+    estimar: no ano provisório, os meses incompletos são completados com o mesmo mês do ano anterior
+    vezes o crescimento observado nos meses completos (o fator vale para o recorte filtrado).
+    mesmos_meses: todos os anos passam a contar só jan–k (fração jan–k de cada ano).
+    """
+    t = ev_m.groupby(["ano", "mes"])[medida].sum()
+    def soma(a, ate=12, desde=1):
+        return sum(t.get((a, m), 0) for m in range(desde, ate + 1))
+    if modo == "estimar":
+        obs, ant = soma(ano_prov), soma(ano_prov - 1, k)
+        if not obs or not ant:
+            return {}
+        g = soma(ano_prov, k) / ant
+        esperado = soma(ano_prov, k) + g * soma(ano_prov - 1, 12, k + 1)
+        return {ano_prov: esperado / obs}
+    if modo == "mesmos_meses":
+        return {a: soma(a, k) / soma(a) for a in t.index.get_level_values(0).unique() if soma(a)}
+    return {}
+
+
 faltando = [f for f in ["sim", "sih"] if not (C.AGREGADOS / f"{f}.parquet").exists()]
 if len(faltando) == 2:
     st.error(
@@ -98,12 +141,24 @@ with st.sidebar:
     por_ano_n = anual.groupby("ano")[B["medida"]].sum()
     anos_validos = sorted(a for a, n in por_ano_n.items()
                           if n >= 0.8 * por_ano_n.median() and a in set(pop["ano"]))
-    # Último ano com os meses finais ainda em processamento (ex.: dez com metade do volume)?
-    por_mes = mensal.groupby(["ano", "mes"])[B["medida"]].sum()
-    ult = anos_validos[-1]
-    if por_mes.get((ult, 12), 0) < 0.7 * por_mes.median():
-        anos_validos = anos_validos[:-1]
-        st.caption(f"{ult} ficou de fora: os últimos meses ainda estão incompletos no DATASUS.")
+    # Último ano ainda em processamento? (AIH chegam com meses de atraso)
+    ano_prov, meses_ok = ano_incompleto(mensal, B["medida"], anos_validos[-1])
+    modo_prov = "estimar"
+    if ano_prov:
+        nome_meses = f"jan–{MESES[meses_ok - 1]}"
+        modo_prov = st.radio(
+            f"{ano_prov} ainda incompleto",
+            ["estimar", "mesmos_meses", "excluir"],
+            format_func=lambda x: {
+                "estimar": f"Estimar {ano_prov} completo (provisório)",
+                "mesmos_meses": f"Comparar só {nome_meses} de todos os anos",
+                "excluir": f"Deixar {ano_prov} de fora",
+            }[x],
+            help=f"Em {ano_prov}, só {nome_meses} estão completos no DATASUS: os meses seguintes ainda "
+                 "recebem AIH atrasadas. Somar o ano como está criaria uma queda falsa no fim da série.",
+        )
+        if modo_prov == "excluir":
+            anos_validos = anos_validos[:-1]
     a_min, a_max = min(anos_validos), max(anos_validos)
     sel_anos = st.slider("Período", a_min, a_max, (a_min, a_max))
 
@@ -140,6 +195,25 @@ def filtrar(df, com_anos=True):
 
 ev = filtrar(anual)
 ev_m = filtrar(mensal)
+
+# Ano provisório: corrige as contagens anuais (taxas, tendência, mapa e cenários usam a tabela anual)
+fatores = fatores_por_ano(filtrar(mensal, com_anos=False), B["medida"], ano_prov, meses_ok, modo_prov) if ano_prov else {}
+if fatores:
+    ev = ev.copy()
+    f_ano = ev["ano"].map(fatores).fillna(1.0)
+    for col in [B["medida"], "obitos_hosp", "valor_total"]:
+        if col in ev:
+            ev[col] = ev[col] * f_ano
+prov = ano_prov if (ano_prov and modo_prov == "estimar" and ano_prov in anos) else None
+sufixo_periodo = f" (jan–{MESES[meses_ok - 1]})" if (ano_prov and modo_prov == "mesmos_meses") else ""
+
+
+def marcar_provisorio(fig):
+    """Sombreia o ano provisório nos gráficos com eixo de anos."""
+    if prov:
+        fig.add_vrect(x0=prov - .5, x1=prov + .5, fillcolor="gray", opacity=.12, line_width=0,
+                      annotation_text="provisório", annotation_position="top left")
+    return fig
 pop_f = I.filtrar_populacao(pop, ufs=ufs, sexos=sel_sexo, faixas=faixas, anos=anos)
 medida = B["medida"]
 
@@ -171,7 +245,7 @@ except Exception:
 k = st.columns(5)
 k[0].metric(f"{B['Nome']} no período", f"{int(ev[medida].sum()):,}".replace(",", "."))
 k[1].metric(
-    f"Taxa padronizada {ano_fim}",
+    f"Taxa padronizada {ano_fim}{' (provisória)' if ano_fim == prov else ''}{sufixo_periodo}",
     f"{ultimo['taxa_padronizada']:.1f}",
     f"{I.variacao_percentual(primeiro['taxa_padronizada'], ultimo['taxa_padronizada']):+.1f}% desde {ano_ini}",
     delta_color="inverse",
@@ -216,33 +290,54 @@ with abas[0]:
                            y=list(por_ano["ic95_sup"]) + list(por_ano["ic95_inf"][::-1]),
                            fill="toself", fillcolor="rgba(181,23,43,.15)", line=dict(width=0),
                            name="IC 95%", hoverinfo="skip"),
-                go.Scatter(x=por_ano["ano"], y=por_ano["taxa_padronizada"], mode="lines+markers",
-                           line=dict(color=COR_PRINCIPAL, width=3), name="Taxa padronizada"),
+                go.Scatter(x=por_ano["ano"][por_ano["ano"] != prov], y=por_ano["taxa_padronizada"][por_ano["ano"] != prov],
+                           mode="lines+markers", line=dict(color=COR_PRINCIPAL, width=3), name="Taxa padronizada"),
+                go.Scatter(x=por_ano["ano"][por_ano["ano"] >= (prov or 9999) - 1],
+                           y=por_ano["taxa_padronizada"][por_ano["ano"] >= (prov or 9999) - 1],
+                           mode="lines+markers", line=dict(color=COR_PRINCIPAL, width=3, dash="dash"),
+                           marker=dict(symbol="circle-open", size=10), name=f"{prov} estimado (provisório)",
+                           visible=True if prov else False),
                 go.Scatter(x=por_ano["ano"], y=por_ano["taxa_bruta"], mode="lines",
                            line=dict(color="gray", dash="dot"), name="Taxa bruta"),
             ])
-        fig.update_layout(title=f"{B['Nome']} por 100 mil habitantes", yaxis_title="por 100 mil",
+        marcar_provisorio(fig)
+        fig.update_layout(title=f"{B['Nome']} por 100 mil habitantes{sufixo_periodo}", yaxis_title="por 100 mil",
                           xaxis_title=None, hovermode="x unified", height=420, legend_title=None)
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
         st.caption("A taxa bruta sobe com o envelhecimento da população; a padronizada mostra o risco descontado esse efeito.")
+        if prov:
+            st.caption(f"**{prov} é provisório:** só jan–{MESES[meses_ok - 1]} estão completos no DATASUS. Os meses "
+                       f"seguintes foram estimados pelo mesmo mês de {prov - 1} vezes o crescimento observado em "
+                       f"jan–{MESES[meses_ok - 1]} (fator {fatores[prov]:.3f} sobre o registrado).")
+        elif sufixo_periodo:
+            st.caption(f"Comparação justa: todos os anos contam só jan–{MESES[meses_ok - 1]}, os meses já completos em {ano_prov}.")
     with c2:
         m = ev_m.groupby(["ano", "mes"])[medida].sum().reset_index()
         m["data"] = pd.to_datetime(dict(year=m["ano"], month=m["mes"], day=1))
-        fig = px.line(m, x="data", y=medida, title=f"{B['Nome']} por mês (números absolutos)")
+        incompleto = (m["ano"] == ano_prov) & (m["mes"] > meses_ok) if ano_prov else pd.Series(False, index=m.index)
+        fig = px.line(m[~incompleto], x="data", y=medida, title=f"{B['Nome']} por mês (números absolutos)")
         fig.update_traces(line_color=COR_PRINCIPAL)
+        if incompleto.any():
+            ponte = m[incompleto | ((m["ano"] == ano_prov) & (m["mes"] == meses_ok))]
+            fig.add_scatter(x=ponte["data"], y=ponte[medida], mode="lines", showlegend=False,
+                            line=dict(color="gray", dash="dot"), name="ainda em processamento")
         fig.add_vrect(x0="2020-03-01", x1="2021-12-31", fillcolor="gray", opacity=.12, line_width=0,
                       annotation_text="COVID-19", annotation_position="top left")
+        if ano_prov and ano_prov in anos:
+            fig.add_vrect(x0=f"{ano_prov}-{meses_ok + 1:02d}-01", x1=f"{ano_prov}-12-31", fillcolor="orange",
+                          opacity=.18, line_width=0, annotation_text="em processamento",
+                          annotation_position="bottom left")
         fig.update_layout(height=420, xaxis_title=None, yaxis_title=None)
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
         saz = m.groupby("mes")[medida].mean()
         st.caption(f"Sazonalidade: o mês com mais {B['nome']} em média é "
                    f"**{['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][int(saz.idxmax()) - 1]}** "
                    f"({saz.max() / saz.min() * 100 - 100:.0f}% acima do mês mais baixo). O inverno pesa nas doenças cardiovasculares.")
 
     t_cond = (ev.groupby(["ano", "condicao"])[medida].sum().reset_index())
-    fig = px.area(t_cond, x="ano", y=medida, color="condicao", title="Composição por condição")
+    fig = marcar_provisorio(px.area(t_cond, x="ano", y=medida, color="condicao", title=f"Composição por condição{sufixo_periodo}"))
     fig.update_layout(height=380, xaxis_title=None, yaxis_title=B["nome"], legend_title=None)
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
 
 # ---------------------------------------------------------------------------
 # 2. Território
@@ -274,7 +369,7 @@ with abas[1]:
         ))
         fig.update_layout(title=f"Taxa padronizada por UF, {ano_mapa}", height=520, plot_bgcolor="white",
                           xaxis=dict(visible=False), yaxis=dict(visible=False, autorange="reversed", scaleanchor="x"))
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
     with c2:
         tu = tu.sort_values("taxa_padronizada")
         fig = px.bar(tu, x="taxa_padronizada", y="uf", color="regiao", orientation="h",
@@ -284,7 +379,7 @@ with abas[1]:
         fig.update_layout(title="Ranking (com IC 95%)", height=520, yaxis_title=None,
                           yaxis=dict(categoryorder="array", categoryarray=list(tu["uf"])),
                           xaxis_title="por 100 mil", legend_title=None)
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
     if len(tu) > 1:
         maior, menor = tu.iloc[-1], tu.iloc[0]
         st.info(f"Em {ano_mapa}, a taxa de **{maior['nome']}** ({maior['taxa_padronizada']:.0f}) é "
@@ -305,14 +400,14 @@ with abas[2]:
         fig.update_layout(title="Pirâmide de risco: taxa por idade e sexo (por 100 mil)", barmode="overlay",
                           height=520, yaxis_title=None, xaxis_title="← homens · mulheres →", legend_title=None,
                           xaxis=dict(tickformat="~s"))
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
     with c2:
         rc = ev.groupby("raca_cor")[medida].sum().reset_index()
         rc["%"] = rc[medida] / rc[medida].sum() * 100
         fig = px.bar(rc.sort_values("%"), x="%", y="raca_cor", orientation="h", text_auto=".1f",
                      color_discrete_sequence=[COR_PRINCIPAL])
         fig.update_layout(title="Distribuição por raça/cor (%)", height=250, yaxis_title=None)
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
         st.caption("Não há projeção de população por raça/cor por ano: aqui são proporções, não taxas. "
                    "Para comparar risco, use o Censo 2022 como denominador e veja o % ignorado.")
         if B["arquivo"] == "sim":
@@ -322,7 +417,7 @@ with abas[2]:
             lo = ev.groupby("carater")[["internacoes", "obitos_hosp", "internacoes_uti"]].sum().reset_index()
             fig = px.pie(lo, names="carater", values="internacoes", hole=.5, title="Caráter da internação")
         fig.update_layout(height=270)
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
 
     if B["arquivo"] == "sih":
         cc = ev.groupby("condicao")[["internacoes", "obitos_hosp", "valor_total", "dias_perm", "internacoes_uti"]].sum()
@@ -335,7 +430,7 @@ with abas[2]:
         st.dataframe(cc[["internacoes", "Letalidade (%)", "Uso de UTI (%)", "Permanência média (dias)",
                          "Custo médio (R$)", "Custo total (R$ mi)"]].sort_values("internacoes", ascending=False)
                      .rename(columns={"internacoes": "Internações"}).style.format(precision=1, thousands="."),
-                     use_container_width=True)
+                     width="stretch")
 
 # ---------------------------------------------------------------------------
 # 4. Cenários
@@ -361,7 +456,7 @@ with abas[3]:
         fig = px.bar(tu_ref.sort_values("evitados", ascending=False).head(12), x="uf", y="evitados",
                      color_discrete_sequence=[COR_PRINCIPAL], title="Onde está o maior ganho potencial")
         fig.update_layout(height=320, xaxis_title=None, yaxis_title=f"{B['nome']} evitáveis")
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
         st.caption(f"Meta: {meta:.1f} por 100 mil (taxa padronizada). Supõe redução proporcional em todas as idades.")
 
     with c2:
@@ -393,7 +488,7 @@ with abas[3]:
                                 name=nome, line=dict(color=cor, dash=traco))
             fig.update_layout(height=380, yaxis_title=B["nome"], legend=dict(orientation="h", y=-0.2),
                               title=f"{B['Nome']} esperados por ano")
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
             ganho = (proj["Tendência atual"] - proj["Com política"]).sum()
             st.metric(f"{B['Nome']} evitados {anos_proj[0]}–2030 com a política", f"{ganho:,.0f}".replace(",", "."))
             st.caption(f"Tendência atual = APC de {tend['apc_%']:+.1f}%/ano estimada no período. A população projetada "
@@ -485,7 +580,9 @@ ajustada por faixa etária e sexo.
 
 **Limitações.** SIH cobre só a rede pública/conveniada ao SUS, e conta internações, não pessoas
 (reinternações contam de novo). Subnotificação e códigos pouco específicos (ex.: I64, I46, causas mal definidas
-do capítulo XVIII) variam entre UFs. Os anos mais recentes do SIH podem estar incompletos (atraso de processamento).
+do capítulo XVIII) variam entre UFs. O ano mais recente do SIH chega aos poucos (AIH com meses de atraso). O painel detecta
+os meses ainda incompletos comparando cada mês com o mesmo mês do ano anterior e oferece três opções: estimar o ano
+completo (provisório), comparar só os meses já completos de todos os anos, ou excluir o ano.
 Raça/cor tem preenchimento desigual. Os dados são agregados, então não permitem inferência causal individual.
 """)
     st.download_button("⬇️ Baixar a tabela anual filtrada (CSV)", por_ano.to_csv(index=False).encode("utf-8"),
