@@ -6,7 +6,7 @@ Ele deixa pronto antes do sprint tudo o que não depende da pergunta do desafio:
 | O que | Onde | Para qual entrega |
 |---|---|---|
 | Download e tratamento do SIM (óbitos) e do SIH (internações) via **PySUS** | `studyathon/` | A e B |
-| **Dados reais já processados**: doenças do aparelho circulatório (CID-10 I00–I99), todas as UFs | `dados/agregados/` | A e B |
+| **Dados reais já processados** (SIM, SIH, SINASC), todas as UFs | `dados/agregados/` | A e B |
 | Taxas padronizadas por idade, tendência (APC), razão de taxas, série interrompida | `studyathon/indicadores.py`, `studyathon/analise.py` | A |
 | Exemplo completo de análise, com tabelas, gráficos e rascunho dos resultados | `exemplos/entrega_a.py` | A |
 | **Dashboard interativo**: tendência, mapa, perfil, cenários, insights e narrativa | `dashboard/app.py` | B |
@@ -50,8 +50,9 @@ no formato do resumo científico. Copie o script e troque o recorte (seção 1 d
 
 ## 4. Baixar outros dados (se a pergunta pedir)
 
-Os dados incluídos cobrem: **SIM 2015–2024**, **SIH 2019–2025** (até o último mês disponível) e população 2010–2030,
-só com CID-10 do capítulo IX. Para outro recorte:
+Os dados incluídos cobrem: **SIM 2015–2024 (todas as causas)**, **SIH 2019–2025** (capítulo IX + Chagas, doença
+falciforme, diabetes, dislipidemias, doença renal crônica e cardiopatias congênitas), **SINASC 2013–2022** (anomalias
+congênitas) e população 2010–2030. Para outro recorte:
 
 ```bash
 # Óbitos por diabetes também (causa básica E10–E14), 2010–2024, só Nordeste

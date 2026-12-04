@@ -84,11 +84,13 @@ with st.sidebar:
     anual, mensal = carregar(B["arquivo"])
     pop = carregar_pop()
 
-    condicoes = sorted(anual["condicao"].unique())
-    padrao_cond = [c for c in condicoes if c != "Fora do capítulo IX"]
+    presentes = set(anual["condicao"].unique())
+    padrao_cond = [c for c in C.CONDICOES_CAP_IX if c in presentes]
+    condicoes = padrao_cond + sorted(presentes - set(padrao_cond))
     sel_cond = st.multiselect(
         "Condição (CID-10)", condicoes, default=padrao_cond,
-        help="Por padrão, todo o capítulo IX (doenças do aparelho circulatório).",
+        help="Por padrão, todo o capítulo IX (doenças do aparelho circulatório). Abaixo dele, causas "
+             "relacionadas: Chagas, falciforme, diabetes, dislipidemias, cardiopatias congênitas, causas mal definidas, COVID-19…",
     )
 
     # Descarta anos com cobertura incompleta: no SIH, internações de anos anteriores ao

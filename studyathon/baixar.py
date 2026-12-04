@@ -74,10 +74,19 @@ def _apagar(caminhos: list[str]):
             pass
 
 
+# Recorte padrão do SIH: capítulo IX + condições com paralelo clínico/genético.
+# (O SIM vem com todas as causas: é pequeno e permite estudar causas competidoras.)
+PREFIXOS_SIH = (
+    "I", "B57", "D57", "E78", "N18",
+    "E10", "E11", "E12", "E13", "E14",
+    "Q20", "Q21", "Q22", "Q23", "Q24", "Q25", "Q26", "Q27", "Q28",
+)
+
+
 def baixar_sim(
     ufs: list[str],
     anos: list[int],
-    prefixos_cid: tuple[str, ...] | None = ("I",),
+    prefixos_cid: tuple[str, ...] | None = None,
     causas_associadas: bool = False,
     manter_cache: bool = False,
 ) -> list[Path]:
@@ -115,7 +124,7 @@ def baixar_sih(
     ufs: list[str],
     anos: list[int],
     meses: list[int] = list(range(1, 13)),
-    prefixos_cid: tuple[str, ...] | None = ("I",),
+    prefixos_cid: tuple[str, ...] | None = PREFIXOS_SIH,
     diagnosticos_secundarios: bool = False,
     manter_cache: bool = False,
 ) -> list[Path]:
@@ -202,3 +211,52 @@ def salvar_populacao(pop_ibge: pd.DataFrame) -> Path:
         pop = pd.concat([antigo, pop], ignore_index=True)
     pop.sort_values(["ano", "uf", "sexo", "faixa"]).to_parquet(destino, index=False)
     return destino
+
+
+COLUNAS_SINASC = ["DTNASC", "CODMUNRES", "SEXO", "RACACOR", "PESO", "GESTACAO",
+                  "IDADEMAE", "CONSULTAS", "IDANOMAL", "CODANOMAL"]
+
+
+def baixar_sinasc(ufs: list[str], anos: list[int], manter_cache: bool = False) -> list[Path]:
+    """Nascidos vivos (SINASC). Salva, por UF e ano:
+
+    - dados/brutos/sinasc/{uf}_{ano}.parquet: só os nascidos com alguma anomalia
+      congênita registrada (para estudar cardiopatias congênitas, Q20-Q28);
+    - dados/brutos/sinasc_total/{uf}_{ano}.parquet: total de nascidos por mês e
+      UF de residência (o denominador da prevalência ao nascer).
+    """
+    pysus = _pysus()
+    destino = C.BRUTOS / "sinasc"
+    destino_tot = C.BRUTOS / "sinasc_total"
+    destino.mkdir(parents=True, exist_ok=True)
+    destino_tot.mkdir(parents=True, exist_ok=True)
+    salvos = []
+    for ano in anos:
+        for uf in ufs:
+            arq, arq_tot = destino / f"{uf}_{ano}.parquet", destino_tot / f"{uf}_{ano}.parquet"
+            if arq.exists() and arq_tot.exists():
+                salvos.append(arq)
+                continue
+            try:
+                bag = pysus.ftp.sinasc(uf, ano, group="DN", show_progress=False)
+                caminhos = _caminhos_locais(bag)
+                if not caminhos:
+                    log.warning("SINASC %s %s: não disponível", uf, ano)
+                    continue
+                df = pd.concat([_ler(c, COLUNAS_SINASC) for c in caminhos], ignore_index=True)
+                data = pd.to_datetime(df["DTNASC"].astype("string").str.strip(), format="%d%m%Y", errors="coerce")
+                tot = pd.DataFrame({
+                    "ano": data.dt.year, "mes": data.dt.month,
+                    "uf": df["CODMUNRES"].astype("string").str[:2].map(C.SIGLA_POR_COD),
+                }).dropna().groupby(["ano", "mes", "uf"]).size().rename("nascidos").reset_index()
+                tot.to_parquet(arq_tot, index=False)
+                cod = df["CODANOMAL"].astype("string").fillna("").str.strip()
+                anom = df[(df["IDANOMAL"].astype("string").str.strip() == "1") | (cod != "")]
+                anom.to_parquet(arq, index=False)
+                salvos.append(arq)
+                log.info("SINASC %s %s: %d nascidos, %d com anomalia", uf, ano, len(df), len(anom))
+                if not manter_cache:
+                    _apagar(caminhos)
+            except Exception as e:
+                log.error("SINASC %s %s: falhou (%s). Rode de novo para tentar só os que faltam.", uf, ano, str(e)[:300])
+    return salvos

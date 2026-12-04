@@ -109,6 +109,31 @@ CONDICOES_CID = [
 ]
 
 
+# Fora do capítulo IX: causas que importam para perguntas cardiovasculares
+# (causas competidoras, códigos mal definidos, doenças com paralelo genético)
+CONDICOES_EXTRA_4 = {  # regras de 4 caracteres, avaliadas primeiro
+    "B572": "Cardiopatia chagásica crônica",
+    "E780": "Hipercolesterolemia pura (inclui familiar)",
+    "B342": "COVID-19",  # infecção por coronavírus: usada para COVID-19 em 2020
+}
+CONDICOES_EXTRA = [
+    ("B57", "B57", "Doença de Chagas (outras formas)"),
+    ("D57", "D57", "Doença falciforme"),
+    ("E10", "E14", "Diabetes mellitus"),
+    ("E78", "E78", "Outras dislipidemias"),
+    ("N18", "N18", "Doença renal crônica"),
+    ("Q20", "Q28", "Malformações congênitas do coração e grandes vasos"),
+    ("R00", "R99", "Causas mal definidas (capítulo XVIII)"),
+    ("U07", "U07", "COVID-19"),
+    ("C00", "D48", "Neoplasias"),
+    ("J09", "J18", "Influenza e pneumonia"),
+    ("V01", "Y98", "Causas externas"),
+]
+OUTRAS_CAUSAS = "Outras causas"
+CONDICOES_CAP_IX = list(dict.fromkeys(n for _, _, n in CONDICOES_CID))
+FORA_IX = "Fora do capítulo IX"
+
+
 def _faixa_cid(cid3, regras):
     for ini, fim, nome in regras:
         if ini <= cid3 <= fim:
@@ -117,17 +142,24 @@ def _faixa_cid(cid3, regras):
 
 
 def classificar_cid(cids):
-    """Recebe uma Series de códigos CID-10 (ex.: 'I219') e devolve (grupo, condicao)."""
-    import pandas as pd
+    """Recebe uma Series de códigos CID-10 (ex.: 'I219') e devolve (grupo, condicao).
 
-    cid3 = cids.fillna("").str.upper().str[:3]
-    uniq = cid3.unique()
-    grupo = {c: _faixa_cid(c, GRUPOS_CID) or "Fora do capítulo IX" for c in uniq}
-    cond = {c: _faixa_cid(c, CONDICOES_CID) or "Fora do capítulo IX" for c in uniq}
-    return (
-        cid3.map(grupo).astype("category"),
-        cid3.map(cond).astype("category"),
-    )
+    No capítulo IX, `grupo` é o agrupamento oficial e `condicao` a condição específica.
+    Fora dele, `grupo` = "Fora do capítulo IX" e `condicao` diz qual causa é
+    (ex.: Doença de Chagas, Diabetes, Causas mal definidas, COVID-19).
+    """
+    cid4 = cids.fillna("").str.upper().str[:4]
+    uniq = cid4.unique()
+    grupo, cond = {}, {}
+    for c in uniq:
+        c3 = c[:3]
+        g = _faixa_cid(c3, GRUPOS_CID) if c3.startswith("I") else None
+        if g:
+            grupo[c], cond[c] = g, _faixa_cid(c3, CONDICOES_CID)
+        else:
+            grupo[c] = FORA_IX
+            cond[c] = CONDICOES_EXTRA_4.get(c) or _faixa_cid(c3, CONDICOES_EXTRA) or OUTRAS_CAUSAS
+    return cid4.map(grupo).astype("category"), cid4.map(cond).astype("category")
 
 
 # ---------------------------------------------------------------------------
