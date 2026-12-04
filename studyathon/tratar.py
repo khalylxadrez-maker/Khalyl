@@ -20,7 +20,19 @@ COLUNAS_SIH = [
     "SEXO", "RACA_COR", "MUNIC_RES", "MUNIC_MOV", "CNES", "DIAG_PRINC",
     "DIAG_SECUN", "PROC_REA", "CAR_INT", "MORTE", "DIAS_PERM", "UTI_MES_TO",
     "MARCA_UTI", "VAL_TOT", "VAL_UTI", "COMPLEX", "ANO_CMPT", "MES_CMPT",
-]
+    "COBRANCA",  # motivo de saída: alta, transferência, óbito…
+] + [f"DIAGSEC{i}" for i in range(1, 10)]
+
+MOTIVO_SAIDA = {"1": "Alta", "2": "Permanência", "3": "Transferência", "4": "Óbito",
+                "5": "Encerramento administrativo", "6": "Alta", "7": "Alta"}
+
+# Comorbidades a partir dos diagnósticos secundários (preenchimento desigual: use com cautela)
+COMORBIDADES = {
+    "dm": ("E10", "E11", "E12", "E13", "E14"),
+    "has": ("I10", "I11", "I12", "I13", "I15"),
+    "drc": ("N18",),
+    "ic": ("I50",),
+}
 
 
 def _texto(s):
@@ -139,6 +151,18 @@ def tratar_sih(df: pd.DataFrame, apenas_aih_principal: bool = True) -> pd.DataFr
     out["uti"] = (out["dias_uti"] > 0).astype("int8")
     out["valor_total"] = pd.to_numeric(df["VAL_TOT"], errors="coerce").astype("Float64")
     out["competencia"] = _texto(df["ANO_CMPT"]) + "-" + _texto(df["MES_CMPT"]).str.zfill(2)
+    if "COBRANCA" in df:
+        cob = _texto(df["COBRANCA"]).str.zfill(2)
+        out["motivo_saida"] = cob.str[0].map(MOTIVO_SAIDA).fillna("Outros").astype("category")
+        out["transferencia"] = (cob == "31").astype("int8")
+    sec = [c for c in df.columns if c.startswith("DIAGSEC") or c == "DIAG_SECUN"]
+    if sec:
+        todos = df[sec[0]].astype("string").fillna("")
+        for c in sec[1:]:  # concatenação vetorizada (agg por linha é lenta em milhões de linhas)
+            todos = todos + " " + df[c].astype("string").fillna("")
+        todos = todos.str.upper()
+        for nome, prefixos in COMORBIDADES.items():
+            out[nome] = todos.str.contains("|".join(rf"\b{p}" for p in prefixos), regex=True).astype("int8")
     return out
 
 
