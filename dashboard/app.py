@@ -98,6 +98,12 @@ with st.sidebar:
     por_ano_n = anual.groupby("ano")[B["medida"]].sum()
     anos_validos = sorted(a for a, n in por_ano_n.items()
                           if n >= 0.8 * por_ano_n.median() and a in set(pop["ano"]))
+    # Último ano com os meses finais ainda em processamento (ex.: dez com metade do volume)?
+    por_mes = mensal.groupby(["ano", "mes"])[B["medida"]].sum()
+    ult = anos_validos[-1]
+    if por_mes.get((ult, 12), 0) < 0.7 * por_mes.median():
+        anos_validos = anos_validos[:-1]
+        st.caption(f"{ult} ficou de fora: os últimos meses ainda estão incompletos no DATASUS.")
     a_min, a_max = min(anos_validos), max(anos_validos)
     sel_anos = st.slider("Período", a_min, a_max, (a_min, a_max))
 
@@ -156,6 +162,7 @@ st.markdown(
 )
 
 primeiro, ultimo = por_ano.iloc[0], por_ano.iloc[-1]
+ano_ini, ano_fim = int(primeiro["ano"]), int(ultimo["ano"])
 try:
     tend = analise.tendencia(ev, pop_f, medida) if len(anos) >= 3 else None
 except Exception:
@@ -164,9 +171,9 @@ except Exception:
 k = st.columns(5)
 k[0].metric(f"{B['Nome']} no período", f"{int(ev[medida].sum()):,}".replace(",", "."))
 k[1].metric(
-    f"Taxa padronizada {ultimo['ano']}",
+    f"Taxa padronizada {ano_fim}",
     f"{ultimo['taxa_padronizada']:.1f}",
-    f"{I.variacao_percentual(primeiro['taxa_padronizada'], ultimo['taxa_padronizada']):+.1f}% desde {primeiro['ano']}",
+    f"{I.variacao_percentual(primeiro['taxa_padronizada'], ultimo['taxa_padronizada']):+.1f}% desde {ano_ini}",
     delta_color="inverse",
     help="Por 100 mil habitantes, padronizada por idade.",
 )
@@ -251,20 +258,22 @@ with abas[1]:
 
     c1, c2 = st.columns([1, 1])
     with c1:
-        tu["linha"] = tu["uf"].map(lambda u: LADRILHOS[u][0])
-        tu["coluna"] = tu["uf"].map(lambda u: LADRILHOS[u][1])
-        fig = go.Figure(go.Scatter(
-            x=tu["coluna"], y=-tu["linha"], mode="markers+text", text=tu["uf"],
-            marker=dict(symbol="square", size=52, color=tu["taxa_padronizada"], colorscale="Reds",
-                        colorbar=dict(title="por 100 mil"), line=dict(color="white", width=2)),
-            textfont=dict(color="black", size=13),
-            customdata=np.stack([tu["nome"], tu["taxa_padronizada"], tu["eventos"]], axis=1),
-            hovertemplate="<b>%{customdata[0]}</b><br>Taxa padronizada: %{customdata[1]:.1f}<br>"
-                          + B["Nome"] + ": %{customdata[2]:,}<extra></extra>",
+        # Grade 7x7: cada UF numa célula, na posição aproximada do mapa
+        z = np.full((7, 7), np.nan)
+        txt = np.full((7, 7), "", dtype=object)
+        hover = np.full((7, 7), "", dtype=object)
+        for _, r in tu.iterrows():
+            lin, col = LADRILHOS[r["uf"]]
+            z[lin, col] = r["taxa_padronizada"]
+            txt[lin, col] = f"<b>{r['uf']}</b><br>{r['taxa_padronizada']:.0f}"
+            hover[lin, col] = f"{r['nome']}: {r['taxa_padronizada']:.1f} por 100 mil ({int(r['eventos']):,} {B['nome']})".replace(",", ".")
+        fig = go.Figure(go.Heatmap(
+            z=z, text=txt, texttemplate="%{text}", textfont=dict(size=12), customdata=hover,
+            hovertemplate="%{customdata}<extra></extra>", colorscale="Reds", xgap=3, ygap=3,
+            colorbar=dict(title="por 100 mil"),
         ))
-        fig.update_layout(title=f"Taxa padronizada por UF, {ano_mapa}", height=520,
-                          xaxis=dict(visible=False, range=[-0.7, 6.7]), yaxis=dict(visible=False, scaleanchor="x"),
-                          plot_bgcolor="white")
+        fig.update_layout(title=f"Taxa padronizada por UF, {ano_mapa}", height=520, plot_bgcolor="white",
+                          xaxis=dict(visible=False), yaxis=dict(visible=False, autorange="reversed", scaleanchor="x"))
         st.plotly_chart(fig, use_container_width=True)
     with c2:
         tu = tu.sort_values("taxa_padronizada")
@@ -273,6 +282,7 @@ with abas[1]:
                      hover_data={"nome": True, "eventos": ":,", "taxa_bruta": ":.1f"})
         fig.add_vline(x=media, line_dash="dash", annotation_text=f"Média {media:.0f}")
         fig.update_layout(title="Ranking (com IC 95%)", height=520, yaxis_title=None,
+                          yaxis=dict(categoryorder="array", categoryarray=list(tu["uf"])),
                           xaxis_title="por 100 mil", legend_title=None)
         st.plotly_chart(fig, use_container_width=True)
     if len(tu) > 1:
@@ -399,7 +409,7 @@ with abas[4]:
     ins = []
     var = I.variacao_percentual(primeiro["taxa_padronizada"], ultimo["taxa_padronizada"])
     ins.append(f"A taxa padronizada de {B['nome']} foi de **{primeiro['taxa_padronizada']:.1f}** "
-               f"para **{ultimo['taxa_padronizada']:.1f}** por 100 mil entre {primeiro['ano']} e {ultimo['ano']} "
+               f"para **{ultimo['taxa_padronizada']:.1f}** por 100 mil entre {ano_ini} e {ano_fim} "
                f"(**{var:+.1f}%**), enquanto o número absoluto variou "
                f"**{I.variacao_percentual(primeiro['eventos'], ultimo['eventos']):+.1f}%**.")
     if tend:
@@ -419,8 +429,15 @@ with abas[4]:
             rr = analise.razao_de_taxas(ev.assign(regiao=ev["uf"].map(C.REGIAO_POR_SIGLA)), pop_f.assign(regiao=pop_f["uf"].map(C.REGIAO_POR_SIGLA)),
                                         medida, "regiao", referencia="Sudeste") if len(sel_reg) > 1 and "Sudeste" in sel_reg else None
             if rr is not None:
-                topo = rr.iloc[0]
-                ins.append(f"Região com maior risco ajustado: **{topo['regiao']}**, RT = {topo['RT']:.2f} em relação ao Sudeste.")
+                outras = rr[rr["regiao"] != "Sudeste"]
+                topo = outras.iloc[0]
+                if topo["RT"] > 1:
+                    ins.append(f"Região com maior risco ajustado: **{topo['regiao']}**, RT = {topo['RT']:.2f} "
+                               f"(IC95% {topo['ic95_inf']:.2f}–{topo['ic95_sup']:.2f}) em relação ao Sudeste.")
+                else:
+                    baixo = outras.iloc[-1]
+                    ins.append(f"O **Sudeste** tem o maior risco ajustado entre as regiões; o menor é o do "
+                               f"**{baixo['regiao']}** (RT = {baixo['RT']:.2f}, IC95% {baixo['ic95_inf']:.2f}–{baixo['ic95_sup']:.2f}).")
         except Exception:
             pass
     top = ev.groupby("condicao")[medida].sum().sort_values(ascending=False)
