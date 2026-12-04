@@ -1,6 +1,6 @@
 # P1 · Infarto no SUS: letalidade hospitalar e acesso à angioplastia
 
-> Treino aprofundado da pergunta 1. Resultados **preliminares**, gerados por `python exemplos/p1_infarto.py`
+> Treino aprofundado da pergunta 1. Resultados com os dados completos, gerados por `python exemplos/p1_infarto.py`
 > com os dados reais do SIH (2019–2025). Os números saem em `saidas/p1/`.
 
 ## 1. Pergunta (PICOT)
@@ -39,6 +39,8 @@ A **Linha de Cuidado do IAM** e as redes de urgência existem justamente para is
 | Hospitais com angioplastia (36 ou mais por ano) | 169 → 203 |
 | Tendência ajustada da letalidade | **−6,1% ao ano** (RR 0,939); −5,3% ajustando pelo acesso |
 | **Hospital com angioplastia × sem** | **RR 0,64** (IC95% 0,63–0,65) |
+| Transferências | **32%** das internações em hospital **sem** angioplastia terminam em transferência, contra 5% nos hospitais **com** angioplastia |
+| Sensibilidade sem as transferências (16% do total) | **RR 0,46** (IC95% 0,45–0,46): letalidade de 16,3% sem angioplastia × 7,0% com |
 | Norte × Sudeste | RR 1,08 → **1,01** ajustando pelo acesso (o excesso **desaparece**) |
 | Nordeste × Sudeste | RR 1,10 → **1,09** (o excesso **persiste**) |
 | Mulheres × homens | **+16% de óbito** (RR 1,16) e **−7% de angioplastia** (RR 0,93) |
@@ -47,6 +49,9 @@ A **Linha de Cuidado do IAM** e as redes de urgência existem justamente para is
 | **Cenário** | Se todas as regiões tivessem a fração do Sul internada em hospital com angioplastia (83% em 2024): **cerca de 1.300 óbitos hospitalares evitáveis por ano** |
 
 ### A história em 3 frases (para a banca)
+> Bônus: 1 em cada 3 infartados que dão entrada num hospital sem hemodinâmica precisa ser transferido. A rede de
+> regulação **já é** a principal intervenção, e o dado mostra onde ela falha.
+
 1. O SUS está **ganhando a batalha** do infarto: a letalidade caiu quase 30% em 6 anos, junto com a expansão da angioplastia.
 2. Mas o **CEP** ainda decide: no Norte, só 38% dos infartados chegam a um hospital com hemodinâmica, e isso explica todo o
    excesso de mortes da região. No Nordeste, o excesso persiste mesmo com acesso, o que aponta para **tempo até o tratamento e qualidade**.
@@ -56,7 +61,7 @@ A **Linha de Cuidado do IAM** e as redes de urgência existem justamente para is
 
 | Viés | Direção provável | O que fazemos |
 |---|---|---|
-| **Transferências**: o paciente transferido vivo conta como "sobrevivente" no 1º hospital e gera uma 2ª AIH | Pode **subestimar** a letalidade dos hospitais sem angioplastia e inflar o número de casos | Sensibilidade excluindo saídas por transferência (`COBRANCA` = 31); dados sendo rebaixados com esse campo |
+| **Transferências**: o paciente transferido vivo conta como "sobrevivente" no 1º hospital e gera uma 2ª AIH | **Subestima** a letalidade dos hospitais sem angioplastia, e o mesmo paciente aparece duas vezes | Feito: excluindo as transferências (`COBRANCA` = 31), o RR vai de 0,64 para **0,46**. A análise principal é **conservadora**: o efeito real fica entre 0,46 e 0,64. Excluir também seleciona (fica quem morreu antes de ser transferido), por isso reportamos os dois |
 | **Viés de sobrevivência** (*immortal time*): quem morre cedo não chega a fazer angioplastia | Exagera o benefício da **angioplastia individual** | Por isso a exposição principal é o **hospital**, não o procedimento do paciente |
 | **Gravidade não medida** (Killip, tempo de dor) | Indeterminada | Declarar; ajustar por idade e sexo; comorbidades dos diagnósticos secundários (preenchimento fraco) |
 | **Só SUS** | O Sul/Sudeste têm mais planos de saúde | Interpretar como "rede SUS" |
@@ -89,7 +94,7 @@ no Norte poderia evitar cerca de [N] óbitos por ano.
 - **Insight de sexo:** a diferença entre mulheres e homens em angioplastia e letalidade.
 
 ## 7. Próximos passos (se der tempo no treino)
-- [ ] Rodar a sensibilidade com transferências (`COBRANCA`) assim que o SIH novo for processado.
+- [x] Sensibilidade com transferências (`COBRANCA`): RR 0,46 sem transferências × 0,64 na principal.
 - [ ] Repetir com limiares de 12 e 100 angioplastias por ano.
 - [ ] Nível municipal: distância ou tempo até o hospital com angioplastia mais próximo (CNES + municípios).
 - [ ] Cruzar com o SIM: mortalidade por IAM **fora do hospital** nas UFs com pouco acesso (ponte com a P2).
