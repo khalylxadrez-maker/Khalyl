@@ -12,3 +12,4 @@ venv/
 
 # Streamlit
 .streamlit/secrets.toml
+dados/nexus/
